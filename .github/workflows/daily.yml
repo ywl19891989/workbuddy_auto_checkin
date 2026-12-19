@@ -61,12 +61,13 @@ jobs:
           code=$?
           set -e
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
-          # 签到成功即成功：脚本自身已把猫猫失败与签到结论解耦，
-          # 这里统一以 0 退出，仅用 warning 提示存在未完成项。
-          if [ "$code" -ne 0 ]; then
-            echo "::warning::本轮存在未完成项，详见上方日志与推送结果"
+          # 脚本已将猫猫和推送状态与签到分开。保留真实退出码，汇总始终执行。
+          if [ "$code" -eq 2 ]; then
+            echo "::error::请检查 WB_ACCESS_TOKEN 是否为完整的单行令牌"
+          elif [ "$code" -ne 0 ]; then
+            echo "::error::本轮签到未完成，请查看运行摘要与日志"
           fi
-          exit 0
+          exit "$code"
 
       - name: 汇总
         if: always()
