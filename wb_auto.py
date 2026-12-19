@@ -11,8 +11,10 @@
 凭证来自 GitHub Secret（由本机 refresh_token.py 注入），只读环境变量，不落盘、不打日志。
 """
 
+import http.client
 import json
 import os
+import re
 import ssl
 import sys
 import time
@@ -25,6 +27,7 @@ REQUEST_TIMEOUT = 20
 MAX_RETRY = 3
 
 CODE_NO_NETWORK = -1
+CODE_BAD_REQUEST = -2
 
 
 def log(msg):
@@ -71,7 +74,10 @@ def request(url, headers, method="GET", payload=None, retry=True):
     body = None
     if payload is not None:
         body = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    except ValueError:
+        return CODE_BAD_REQUEST, {"error": "请求地址格式错误"}
     ctx = ssl.create_default_context()
     attempt = 0
     while True:
@@ -93,16 +99,17 @@ def request(url, headers, method="GET", payload=None, retry=True):
             if 300 <= e.code < 400 and attempt < MAX_RETRY:
                 log("  · 收到 %d 跳转，%.1fs 后重试（%d/%d）"
                     % (e.code, 2.0 * attempt, attempt, MAX_RETRY))
-                import time
                 time.sleep(2.0 * attempt)
                 continue
             return e.code, body
-        except Exception as e:
-            # 只对网络抖动与 5xx 重试；写操作靠接口幂等，最多重试一次
+        except (ValueError, http.client.InvalidURL):
+            # 请求头格式错误的异常文本可能包含整个 Authorization，不能输出。
+            return CODE_BAD_REQUEST, {"error": "请求地址或请求头格式错误"}
+        except (OSError, http.client.HTTPException) as e:
+            reason = type(getattr(e, "reason", e)).__name__
             if not retry or attempt >= MAX_RETRY:
-                return CODE_NO_NETWORK, {"error": "%s: %s" % (type(e).__name__, e)}
-            log("  · 请求异常，%.1fs 后重试（%d/%d）" % (2.0, attempt, MAX_RETRY))
-            import time
+                return CODE_NO_NETWORK, {"error": reason}
+            log("  · 网络异常（%s），2 秒后重试（%d/%d）" % (reason, attempt, MAX_RETRY))
             time.sleep(2.0)
 
 
@@ -132,6 +139,8 @@ def run_checkin(headers, endpoint):
     scode, sbody = post(endpoint + "/v2/billing/meter/checkin-activity-status", headers)
     log("  [签到-状态] HTTP %s %s" % (scode, json.dumps(masked(sbody), ensure_ascii=False)))
 
+    if scode == CODE_BAD_REQUEST:
+        return False, {"result": "CONFIG", "report": "请求配置错误，签到未完成"}
     if scode == CODE_NO_NETWORK:
         return False, {"result": "NETWORK", "report": "网络不可达，签到未完成"}
     if scode in (401, 403):
@@ -150,6 +159,8 @@ def run_checkin(headers, endpoint):
     ccode, cbody = post(endpoint + "/v2/billing/meter/daily-checkin", headers)
     log("  [签到-领取] HTTP %s %s" % (ccode, json.dumps(masked(cbody), ensure_ascii=False)))
 
+    if ccode == CODE_BAD_REQUEST:
+        return False, {"result": "CONFIG", "report": "请求配置错误，签到未完成"}
     if ccode == CODE_NO_NETWORK:
         return False, {"result": "NETWORK", "report": "领取请求未送达，签到未完成"}
     if ccode in (401, 403):
@@ -223,6 +234,8 @@ def run_buddy(headers, endpoint):
         scode, sbody = get(base + "/buddy/travel/status", headers)
         log("  [猫猫-状态] HTTP %s %s" % (scode, json.dumps(masked(sbody), ensure_ascii=False)))
 
+        if scode == CODE_BAD_REQUEST:
+            return {"result": "CONFIG", "report": "请求配置错误，猫猫未处理", "notes": notes}
         if scode == CODE_NO_NETWORK:
             return {"result": "NETWORK", "report": "网络不可达，猫猫未处理", "notes": notes}
         if scode in (401, 403):
@@ -415,13 +428,14 @@ def test_notification():
 
 
 def main():
-    token = os.environ.get("WB_ACCESS_TOKEN")
+    # 手动粘贴 Secret 时常带有末尾换行。只去掉边界空白，不拼接被截断的令牌。
+    token = os.environ.get("WB_ACCESS_TOKEN", "").strip()
     webhook = os.environ.get("FEISHU_WEBHOOK", "").strip()
     dingding_webhook = os.environ.get("DINGDING_WEBHOOK", "").strip()
-    endpoint = os.environ.get("WB_ENDPOINT") or DEFAULT_ENDPOINT
+    endpoint = os.environ.get("WB_ENDPOINT", "").strip().rstrip("/") or DEFAULT_ENDPOINT
 
-    if not token:
-        log("缺少环境变量 WB_ACCESS_TOKEN（请在本机运行 refresh_token.py 注入 GitHub Secret）")
+    if not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", token) or token == "-":
+        log("WB_ACCESS_TOKEN 缺失或格式错误，请只粘贴完整的单行令牌，不含 Bearer 前缀")
         return 2
     if not webhook:
         log("缺少环境变量 FEISHU_WEBHOOK")

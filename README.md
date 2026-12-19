@@ -147,7 +147,7 @@ python refresh_token.py
 3. 右侧点 **Run workflow** 下拉，再点绿色的 **Run workflow**
 4. 查看运行摘要中的飞书、钉钉推送结果，并检查已配置的群是否收到消息。
 
-> 绿色勾不代表签到或推送一定成功，请以运行摘要为准。若只想测试钉钉，在本机设置 `DINGDING_WEBHOOK` 后运行 `python wb_auto.py --test-notify`；不需要 WorkBuddy Token，不会执行签到。
+> 运行状态反映签到结果。猫猫旅行和消息推送单独列在摘要中。若只想测试钉钉，在本机设置 `DINGDING_WEBHOOK` 后运行 `python wb_auto.py --test-notify`，无需 WorkBuddy Token。
 
 ## 配置项
 
@@ -155,7 +155,7 @@ python refresh_token.py
 
 | 变量 | 必填 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `WB_ACCESS_TOKEN` | 是 | — | 访问令牌。缺失则直接退出（exit 2） |
+| `WB_ACCESS_TOKEN` | 是 | — | 只填令牌本身。自动去掉首尾空格和换行。缺失、含内部空白或带 Bearer 前缀时退出（exit 2） |
 | `FEISHU_WEBHOOK` | 否 | — | 飞书自定义机器人地址；未配置则跳过飞书 |
 | `DINGDING_WEBHOOK` | 否 | — | 钉钉自定义机器人地址；使用关键词 `每日分析报告`，未配置则跳过钉钉 |
 | `WB_ENDPOINT` | 否 | `https://copilot.tencent.com` | 接口地址 |
@@ -194,6 +194,7 @@ python refresh_token.py
 | 猫猫空闲且名额未用完 | 派出一趟 | `DEPARTED` |
 | 今日名额已用完 | 读服务端 `daily_limit_reached`，不派出 | `LIMIT_REACHED` |
 | 认证被拒（401/403） | 提示重新运行 `refresh_token.py` | `AUTH` |
+| 请求地址或请求头格式错误 | 提示检查配置，不重试 | `CONFIG` |
 | 网络不可达 | 有限重试后汇报，不误报成功 | `NETWORK` |
 | 猫猫模块异常 | 捕获后单独汇报，不影响签到 | `ERROR` |
 | 旅行状态取值未知 | 原样汇报，不做写操作 | `UNKNOWN_STATE` |
@@ -207,9 +208,9 @@ python refresh_token.py
 | --- | --- |
 | `0` | 签到成功 |
 | `1` | 签到未达成（猫猫失败不在此列） |
-| `2` | 缺少 `WB_ACCESS_TOKEN` |
+| `2` | `WB_ACCESS_TOKEN` 缺失或格式错误 |
 
-workflow 中脚本以 `exit 0` 收尾，只对未完成项发 `::warning::`，因此一次运行显示绿色不代表签到一定成功——**以日志和运行摘要为准**。
+工作流沿用脚本的退出码，签到失败或配置错误会标红，汇总步骤仍会执行。这里的签到成功包括当天已签和活动未开启。
 
 ## 接口
 
